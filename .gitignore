@@ -27,3 +27,6 @@ dist-ssr
 .env
 .eenv
 *.env
+# Google service account keys
+service-account-key*.json
+*-service-account*.json

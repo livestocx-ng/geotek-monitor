@@ -11,13 +11,13 @@ import {
 	APIProvider,
 	AdvancedMarker,
 } from '@vis.gl/react-google-maps';
-import { Card } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { WaterSite } from '@/data/water-sites';
+import {Card} from '@/components/ui/card';
+import {Badge} from '@/components/ui/badge';
+import {WaterSite} from '@/data/water-sites';
 import NigeriaBorders from './NigeriaBoarder';
 import SiteDetailModal from './SiteDetailModal';
 import nigeriaStates from '@/data/nigeria-states.json';
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import {useState, useCallback, useMemo, useRef, useEffect} from 'react';
 
 interface StateFeature {
 	type: string;
@@ -47,104 +47,26 @@ interface MapPanelProps {
 }
 
 const layers = [
-	{ id: 'infrastructure', label: 'Infrastructure', icon: MapPin },
-	{ id: 'quality', label: 'Water Quality', icon: Droplets },
-	{ id: 'scarcity', label: 'Scarcity Risk', icon: AlertCircle },
-	{ id: 'activity', label: 'Real-time Activity', icon: Activity },
+	{id: 'infrastructure', label: 'Infrastructure', icon: MapPin},
+	{id: 'quality', label: 'Water Quality', icon: Droplets},
+	{id: 'scarcity', label: 'Scarcity Risk', icon: AlertCircle},
+	{id: 'activity', label: 'Real-time Activity', icon: Activity},
 ];
 
 // Google Maps API Key from environment
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
 
-// Utility function to convert Google Sheets URL to CSV export format
-const getGoogleSheetsCSVUrl = (spreadsheetId: string, gid: string) => {
-	return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
-};
+const fetchMapSites = async (): Promise<WaterSite[]> => {
+	const response = await fetch('/api/sites');
+	if (!response.ok) {
+		throw new Error(
+			`Failed to fetch sites: ${response.status} ${response.statusText}`,
+		);
+	}
 
-// Extract the spreadsheet id and gid from a Google Sheets URL
-const parseSheetUrl = (url: string) => {
-	const id = url.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] ?? '';
-	const gid = url.match(/[?#&]gid=(\d+)/)?.[1] ?? '0';
-	return { id, gid };
-};
-
-// Function to parse CSV data and convert to WaterSite format
-const parseCSVToWaterSites = (csvText: string): WaterSite[] => {
-	const lines = csvText.trim().split('\n');
-	const headers = lines[0].split(',');
-
-	return lines.slice(1).map((line, index) => {
-		const values = line.split(',');
-		const data: Record<string, string> = {};
-
-		headers.forEach((header, i) => {
-			data[header.trim()] = values[i]?.trim() || '';
-		});
-
-		// Determine status based on health risk level
-		let status: 'optimal' | 'warning' | 'critical' = 'optimal';
-		if (data['HEALTH RISK LEVEL'] === 'High') status = 'critical';
-		else if (data['HEALTH RISK LEVEL'] === 'Moderate') status = 'warning';
-
-		// Generate uptime based on status and scarcity
-		let uptime = 98;
-		if (status === 'critical') uptime = Math.random() * 20 + 70; // 70-90%
-		else if (status === 'warning')
-			uptime = Math.random() * 10 + 85; // 85-95%
-		else uptime = Math.random() * 5 + 95; // 95-100%
-
-		return {
-			id: `${data['STATES']?.substring(0, 2).toUpperCase()}-${String(
-				index + 1
-			).padStart(3, '0')}`,
-			name: `${data['STATES']} ${data['WATER INFRASTRUCTURE POINTS']} ${index + 1
-				}`,
-			type: 'borehole' as const,
-			state: data['STATES'] || '',
-			coordinates: [
-				parseFloat(data['LONGTITUDE']) || 0,
-				parseFloat(data['LATITUDE']) || 0,
-			] as [number, number],
-			quality: {
-				ph: parseFloat(data['pH LEVEL']) || 7,
-				turbidity: parseFloat(data['WATER TURBIDITY']) || 0,
-				chlorine: parseFloat(data['CHLORINE LEVEL']) || 0,
-			},
-			uptime: Math.round(uptime * 10) / 10,
-			status,
-			lastMaintenance: new Date(
-				Date.now() - Math.random() * 90 * 24 * 60 * 60 * 1000
-			)
-				.toISOString()
-				.split('T')[0],
-			// peopleServed: Math.floor(Math.random() * 5000) + 2000,
-			peopleServed: Number(data['PEOPLE SERVED']) || 0,
-			pumpType: data['PUMP TYPE'] || 'Motorized',
-			contamination: parseFloat(data['CONTAMINATION']) || 0,
-			healthRisk: data['HEALTH RISK LEVEL'] || 'Low',
-			scarcity: data['SCARCITY'] === 'TRUE',
-			principal: data['PRINCIPAL'] || '',
-			isMonitored: data['IS MONITORED']?.toUpperCase() === 'TRUE',
-			flowRate:
-				(data['PUMP TYPE'] || '').toLowerCase().includes('hand')
-					? ''
-					: data['FLOW_RATE'] || '',
-			movementRate:
-				data['MOVEMENT_RATE'] &&
-				data['MOVEMENT_RATE'].toUpperCase() !== 'NULL'
-					? data['MOVEMENT_RATE']
-					: (data['PUMP TYPE'] || '').toLowerCase().includes('hand') &&
-					  data['FLOW_RATE'] &&
-					  data['FLOW_RATE'].toUpperCase() !== 'NULL'
-					? data['FLOW_RATE']
-					: '',
-			waterQualityRate:
-				data['WATER_QUALITY_RATE'] &&
-				data['WATER_QUALITY_RATE'].toUpperCase() !== 'NULL'
-					? data['WATER_QUALITY_RATE']
-					: '',
-		};
-	});
+	const payload = await response.json();
+	const sites = Array.isArray(payload?.sites) ? payload.sites : [];
+	return sites as WaterSite[];
 };
 
 // Identify GEOTEK sites that are actively monitored
@@ -222,7 +144,7 @@ const MapPanel = ({
 
 		// Try exact match first
 		let feature = statesData.features.find(
-			(f) => f.properties.name === stateName
+			(f) => f.properties.name === stateName,
 		);
 
 		// Try alternative names for common mismatches
@@ -234,7 +156,7 @@ const MapPanel = ({
 						? 'Abuja FCT'
 						: stateName;
 			feature = statesData.features.find(
-				(f) => f.properties.name === alternativeName
+				(f) => f.properties.name === alternativeName,
 			);
 		}
 
@@ -243,38 +165,38 @@ const MapPanel = ({
 		// }
 
 		// Fallback coordinates for states not in GeoJSON
-		const stateCoordinates: Record<string, { lat: number; lng: number }> = {
-			Abia: { lat: 5.4527, lng: 7.5248 },
-			Adamawa: { lat: 9.3265, lng: 12.3984 },
-			'Akwa Ibom': { lat: 5.0077, lng: 7.8536 },
-			Anambra: { lat: 6.2209, lng: 6.9326 },
-			Bauchi: { lat: 10.3158, lng: 9.8442 },
-			Bayelsa: { lat: 4.7719, lng: 6.0699 },
-			Benue: { lat: 7.3298, lng: 8.7343 },
-			Borno: { lat: 11.8846, lng: 13.1571 },
-			'Cross River': { lat: 5.9631, lng: 8.325 },
-			Delta: { lat: 5.6037, lng: 5.7793 },
-			Ebonyi: { lat: 6.2649, lng: 8.0137 },
-			Edo: { lat: 6.335, lng: 5.6037 },
-			Ekiti: { lat: 7.7193, lng: 5.311 },
-			Enugu: { lat: 6.5244, lng: 7.5086 },
-			Gombe: { lat: 10.2904, lng: 11.1671 },
-			Imo: { lat: 5.4951, lng: 7.0255 },
-			Jigawa: { lat: 12.23, lng: 9.35 },
-			Katsina: { lat: 12.9908, lng: 7.6018 },
-			Kebbi: { lat: 12.4539, lng: 4.1975 },
-			Kogi: { lat: 7.7323, lng: 6.74 },
-			Kwara: { lat: 8.9669, lng: 4.581 },
-			Nasarawa: { lat: 8.5378, lng: 8.3206 },
-			Niger: { lat: 10.4806, lng: 6.5056 },
-			Ogun: { lat: 7.1608, lng: 3.3566 },
-			Ondo: { lat: 7.2527, lng: 5.2066 },
-			Osun: { lat: 7.5629, lng: 4.52 },
-			Plateau: { lat: 9.2182, lng: 9.5179 },
-			Sokoto: { lat: 13.0059, lng: 5.2476 },
-			Taraba: { lat: 8.8932, lng: 11.3568 },
-			Yobe: { lat: 12.2939, lng: 11.9668 },
-			Zamfara: { lat: 12.1704, lng: 6.6599 },
+		const stateCoordinates: Record<string, {lat: number; lng: number}> = {
+			Abia: {lat: 5.4527, lng: 7.5248},
+			Adamawa: {lat: 9.3265, lng: 12.3984},
+			'Akwa Ibom': {lat: 5.0077, lng: 7.8536},
+			Anambra: {lat: 6.2209, lng: 6.9326},
+			Bauchi: {lat: 10.3158, lng: 9.8442},
+			Bayelsa: {lat: 4.7719, lng: 6.0699},
+			Benue: {lat: 7.3298, lng: 8.7343},
+			Borno: {lat: 11.8846, lng: 13.1571},
+			'Cross River': {lat: 5.9631, lng: 8.325},
+			Delta: {lat: 5.6037, lng: 5.7793},
+			Ebonyi: {lat: 6.2649, lng: 8.0137},
+			Edo: {lat: 6.335, lng: 5.6037},
+			Ekiti: {lat: 7.7193, lng: 5.311},
+			Enugu: {lat: 6.5244, lng: 7.5086},
+			Gombe: {lat: 10.2904, lng: 11.1671},
+			Imo: {lat: 5.4951, lng: 7.0255},
+			Jigawa: {lat: 12.23, lng: 9.35},
+			Katsina: {lat: 12.9908, lng: 7.6018},
+			Kebbi: {lat: 12.4539, lng: 4.1975},
+			Kogi: {lat: 7.7323, lng: 6.74},
+			Kwara: {lat: 8.9669, lng: 4.581},
+			Nasarawa: {lat: 8.5378, lng: 8.3206},
+			Niger: {lat: 10.4806, lng: 6.5056},
+			Ogun: {lat: 7.1608, lng: 3.3566},
+			Ondo: {lat: 7.2527, lng: 5.2066},
+			Osun: {lat: 7.5629, lng: 4.52},
+			Plateau: {lat: 9.2182, lng: 9.5179},
+			Sokoto: {lat: 13.0059, lng: 5.2476},
+			Taraba: {lat: 8.8932, lng: 11.3568},
+			Yobe: {lat: 12.2939, lng: 11.9668},
+			Zamfara: {lat: 12.1704, lng: 6.6599},
 		};
 
 		// Use fallback coordinates if available
@@ -284,7 +206,7 @@ const MapPanel = ({
 
 		// Final fallback to Nigeria center
 		console.warn(`State coordinates not found for: ${stateName}`);
-		return { lat: 9.082, lng: 8.6753 };
+		return {lat: 9.082, lng: 8.6753};
 	}, []);
 
 	// Focus map on selected state
@@ -298,68 +220,26 @@ const MapPanel = ({
 		}
 	}, [selectedState, getStateCenter]);
 
-	// Load CSV data on component mount
+	// Load map sites via authenticated /api/sites proxy (service account)
 	useEffect(() => {
-		const loadCSVData = async () => {
+		const loadSites = async () => {
 			try {
-				// Derive the spreadsheet id + gid from the configured .env URL
-				const { id: spreadsheetId, gid } = parseSheetUrl(
-					import.meta.env.VITE_GEOTEK_MONITOR_DATA_SET_URL ?? ''
-				);
-				const csvUrl = getGoogleSheetsCSVUrl(spreadsheetId, gid);
-
-				const response = await fetch(csvUrl);
-
-				if (!response.ok) {
-					throw new Error(
-						`Failed to fetch data: ${response.status} ${response.statusText}`
-					);
-				}
-
-				const csvText = await response.text();
-
-				if (!csvText || csvText.trim().length === 0) {
-					throw new Error('Empty CSV data received');
-				}
-
-				const sites = parseCSVToWaterSites(csvText);
+				const sites = await fetchMapSites();
 
 				if (sites.length === 0) {
-					console.warn('No water sites parsed from CSV data');
+					console.warn('No water sites returned from /api/sites');
 				}
 
-				console.log('[SITE-LENGTH', sites.filter((site)=> site.principal.toUpperCase() !== "FALSE").length);
-
-				setWaterSites(sites.filter((site)=> site.principal.toUpperCase() !== "FALSE"));
+				console.log('[SITE-LENGTH', sites.length);
+				setWaterSites(sites);
 			} catch (error) {
-				console.error('Error loading CSV data:', error);
-
-				// Fallback to local dataset if Google Sheets fails
-				try {
-					console.log(
-						'Attempting to load local dataset as fallback...'
-					);
-					const fallbackResponse = await fetch('/dataset.csv');
-					const fallbackCsvText = await fallbackResponse.text();
-					const fallbackSites = parseCSVToWaterSites(fallbackCsvText);
-					// setWaterSites(fallbackSites);
-					console.log(
-						'Successfully loaded local dataset as fallback'
-					);
-				} catch (fallbackError) {
-					console.error(
-						'Fallback to local dataset also failed:',
-						fallbackError
-					);
-				}
+				console.error('Error loading map sites:', error);
 			} finally {
-				setTimeout(() => {
-					setLoading(false);
-				}, 2500);
+				setLoading(false);
 			}
 		};
 
-		loadCSVData();
+		loadSites();
 	}, []);
 
 	// Filter sites based on active layer
@@ -394,7 +274,7 @@ const MapPanel = ({
 	// Handle reset
 	const handleReset = useCallback(() => {
 		if (mapRef.current) {
-			mapRef.current.setCenter({ lat: 9.082, lng: 8.6753 });
+			mapRef.current.setCenter({lat: 9.082, lng: 8.6753});
 			mapRef.current.setZoom(6);
 		}
 	}, []);
@@ -406,23 +286,28 @@ const MapPanel = ({
 		return '#ef4444';
 	};
 	const getMarkerShape = (principal?: string): React.CSSProperties => {
-		if (!principal || principal.toUpperCase() === 'FALSE') return { borderRadius: '50%' }; // Circle
-		
+		if (!principal || principal.toUpperCase() === 'FALSE')
+			return {borderRadius: '50%'}; // Circle
+
 		switch (principal.toUpperCase()) {
 			case 'COMMUNITY':
-				return { borderRadius: '50%' }; // Circle
+				return {borderRadius: '50%'}; // Circle
 			case 'NAZA':
-				return { clipPath: 'polygon(50% 0%, 0% 100%, 100% 100%)', borderRadius: '0', filter: 'drop-shadow(0 0 1px #475569)' }; // Triangle
+				return {
+					clipPath: 'polygon(50% 0%, 0% 100%, 100% 100%)',
+					borderRadius: '0',
+					filter: 'drop-shadow(0 0 1px #475569)',
+				}; // Triangle
 			case 'TASTE':
-				return { borderRadius: '50% 0 50% 0' }; // Leaf (Top-Right & Bottom-Left rounded)
+				return {borderRadius: '50% 0 50% 0'}; // Leaf (Top-Right & Bottom-Left rounded)
 			case 'GAGDI':
-				return { transform: 'rotate(45deg)', borderRadius: '2px' }; // Diamond
+				return {transform: 'rotate(45deg)', borderRadius: '2px'}; // Diamond
 			case 'UNICEF':
-				return { borderRadius: '0 50% 0 50%' }; // Leaf Alternate
+				return {borderRadius: '0 50% 0 50%'}; // Leaf Alternate
 			case 'GEOTEK':
-				return { borderRadius: '0' }; // Sharp Square
+				return {borderRadius: '0'}; // Sharp Square
 			default:
-				return { borderRadius: '50%' }; // Circle
+				return {borderRadius: '50%'}; // Circle
 		}
 	};
 
@@ -483,9 +368,9 @@ const MapPanel = ({
 						mapId='nigeria-map'
 						gestureHandling='greedy'
 						// fullscreenControl={false}
-						style={{ width: '100%', height: '100%' }}
-						defaultCenter={{ lat: 9.082, lng: 8.6753 }}
-					// mapTypeId='hybrid' //FOR SATELLITE VIEW
+						style={{width: '100%', height: '100%'}}
+						defaultCenter={{lat: 9.082, lng: 8.6753}}
+						// mapTypeId='hybrid' //FOR SATELLITE VIEW
 					>
 						<MapContent
 							mapRef={mapRef}
@@ -511,7 +396,7 @@ const MapPanel = ({
 										width: '16px',
 										height: '16px',
 										backgroundColor: getMarkerColor(
-											site.status
+											site.status,
 										),
 										border: `2.5px solid ${getPumpTypeBorderColor(site.pumpType)}`,
 										boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
@@ -573,7 +458,7 @@ const MapPanel = ({
 			{selectedState &&
 				(() => {
 					const stateSites = waterSites.filter(
-						(s) => s.state === selectedState
+						(s) => s.state === selectedState,
 					);
 
 					// Calculate dynamic quality score based on water parameters
@@ -618,34 +503,79 @@ const MapPanel = ({
 
 					// Count sites by principal
 					const principalCounts = [
-						{ label: 'COMMUNITY', count: stateSites.filter((s) => s.principal?.toUpperCase() === 'COMMUNITY').length, color: '#3b82f6' },
-						{ label: 'NAZA', count: stateSites.filter((s) => s.principal?.toUpperCase() === 'NAZA').length, color: '#10b981' },
-						{ label: 'TASTE', count: stateSites.filter((s) => s.principal?.toUpperCase() === 'TASTE').length, color: '#f59e0b' },
-						{ label: 'GAGDI', count: stateSites.filter((s) => s.principal?.toUpperCase() === 'GAGDI').length, color: '#8b5cf6' },
-						{ label: 'UNICEF', count: stateSites.filter((s) => s.principal?.toUpperCase() === 'UNICEF').length, color: '#0ea5e9' },
-						{ label: 'GEOTEK', count: stateSites.filter((s) => s.principal?.toUpperCase() === 'GEOTEK').length, color: '#ef4444' },
-					].filter(p => p.count > 0);
+						{
+							label: 'COMMUNITY',
+							count: stateSites.filter(
+								(s) =>
+									s.principal?.toUpperCase() === 'COMMUNITY',
+							).length,
+							color: '#3b82f6',
+						},
+						{
+							label: 'NAZA',
+							count: stateSites.filter(
+								(s) => s.principal?.toUpperCase() === 'NAZA',
+							).length,
+							color: '#10b981',
+						},
+						{
+							label: 'TASTE',
+							count: stateSites.filter(
+								(s) => s.principal?.toUpperCase() === 'TASTE',
+							).length,
+							color: '#f59e0b',
+						},
+						{
+							label: 'GAGDI',
+							count: stateSites.filter(
+								(s) => s.principal?.toUpperCase() === 'GAGDI',
+							).length,
+							color: '#8b5cf6',
+						},
+						{
+							label: 'UNICEF',
+							count: stateSites.filter(
+								(s) => s.principal?.toUpperCase() === 'UNICEF',
+							).length,
+							color: '#0ea5e9',
+						},
+						{
+							label: 'GEOTEK',
+							count: stateSites.filter(
+								(s) => s.principal?.toUpperCase() === 'GEOTEK',
+							).length,
+							color: '#ef4444',
+						},
+					].filter((p) => p.count > 0);
 
-					const unassignedCount = stateSites.filter((s) => !s.principal || s.principal.toUpperCase() === 'FALSE').length;
+					const unassignedCount = stateSites.filter(
+						(s) =>
+							!s.principal ||
+							s.principal.toUpperCase() === 'FALSE',
+					).length;
 					if (unassignedCount > 0) {
-						principalCounts.push({ label: 'Unassigned', count: unassignedCount, color: '#6b7280' });
+						principalCounts.push({
+							label: 'Unassigned',
+							count: unassignedCount,
+							color: '#6b7280',
+						});
 					}
 
 					const qualityScore = calculateQualityScore();
 					const averageUptime =
 						stateSites.length > 0
 							? Math.round(
-								(stateSites.reduce(
-									(sum, site) => sum + site.uptime,
-									0
-								) /
-									stateSites.length) *
-								10
-							) / 10
+									(stateSites.reduce(
+										(sum, site) => sum + site.uptime,
+										0,
+									) /
+										stateSites.length) *
+										10,
+								) / 10
 							: 0;
 					const totalPeopleServed = stateSites.reduce(
 						(sum, site) => sum + site.peopleServed,
-						0
+						0,
 					);
 
 					return (
@@ -659,13 +589,25 @@ const MapPanel = ({
 								</div>
 
 								{principalCounts.length > 0 && (
-									<div className='flex flex-nowrap items-center justify-start gap-2 w-full max-w-[260px] sm:max-w-[320px] overflow-x-auto pb-1 [&::-webkit-scrollbar]:hidden' style={{ scrollbarWidth: 'none' }}>
-										{principalCounts.map(p => (
-											<div key={p.label} className='rounded px-3 py-1 text-center flex-shrink-0 min-w-[60px]' style={{ backgroundColor: `${p.color}1a` }}>
+									<div
+										className='flex flex-nowrap items-center justify-start gap-2 w-full max-w-[260px] sm:max-w-[320px] overflow-x-auto pb-1 [&::-webkit-scrollbar]:hidden'
+										style={{scrollbarWidth: 'none'}}
+									>
+										{principalCounts.map((p) => (
+											<div
+												key={p.label}
+												className='rounded px-3 py-1 text-center flex-shrink-0 min-w-[60px]'
+												style={{
+													backgroundColor: `${p.color}1a`,
+												}}
+											>
 												<div className='text-[10px] text-muted-foreground font-semibold whitespace-nowrap'>
 													{p.label}
 												</div>
-												<div className='text-sm font-bold' style={{ color: p.color }}>
+												<div
+													className='text-sm font-bold'
+													style={{color: p.color}}
+												>
 													{p.count}
 												</div>
 											</div>
@@ -681,12 +623,13 @@ const MapPanel = ({
 											Quality
 										</div>
 										<div
-											className={`text-sm font-bold ${qualityScore >= 80
+											className={`text-sm font-bold ${
+												qualityScore >= 80
 													? 'text-metric-success'
 													: qualityScore >= 60
 														? 'text-metric-warning'
 														: 'text-metric-danger'
-												}`}
+											}`}
 										>
 											{qualityScore}/100
 										</div>
@@ -720,8 +663,9 @@ const MapPanel = ({
 										<div className='text-xs font-bold text-blue-600'>
 											{totalPeopleServed > 1000
 												? `${Math.round(
-													totalPeopleServed / 1000
-												)}k`
+														totalPeopleServed /
+															1000,
+													)}k`
 												: totalPeopleServed.toLocaleString()}
 										</div>
 									</div>
@@ -733,53 +677,116 @@ const MapPanel = ({
 
 			{/* Legend */}
 			<div className='absolute top-14 left-2 bg-white rounded-lg p-4 border border-border shadow-lg z-10 max-h-[calc(100vh-8rem)] overflow-y-auto scrollbar-hide'>
-				<div className='text-xs font-bold mb-2 text-slate-800 border-b pb-1'>STATUS (COLOR)</div>
+				<div className='text-xs font-bold mb-2 text-slate-800 border-b pb-1'>
+					STATUS (COLOR)
+				</div>
 				<div className='space-y-2 text-xs mb-4'>
 					<div className='flex items-center gap-2'>
-						<div className='w-3 h-3 rounded-full border-2 border-slate-200' style={{ backgroundColor: '#10b981' }} />
-						<span className='text-muted-foreground'>Optimal Quality</span>
+						<div
+							className='w-3 h-3 rounded-full border-2 border-slate-200'
+							style={{backgroundColor: '#10b981'}}
+						/>
+						<span className='text-muted-foreground'>
+							Optimal Quality
+						</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-3 h-3 rounded-full border-2 border-slate-200' style={{ backgroundColor: '#f59e0b' }} />
-						<span className='text-muted-foreground'>Moderate Risk</span>
+						<div
+							className='w-3 h-3 rounded-full border-2 border-slate-200'
+							style={{backgroundColor: '#f59e0b'}}
+						/>
+						<span className='text-muted-foreground'>
+							Moderate Risk
+						</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-3 h-3 rounded-full border-2 border-slate-200' style={{ backgroundColor: '#ef4444' }} />
+						<div
+							className='w-3 h-3 rounded-full border-2 border-slate-200'
+							style={{backgroundColor: '#ef4444'}}
+						/>
 						<span className='text-muted-foreground'>High Risk</span>
 					</div>
 				</div>
 
-				<div className='text-xs font-bold mb-2 text-slate-800 border-b pb-1'>PRINCIPAL (SHAPE)</div>
+				<div className='text-xs font-bold mb-2 text-slate-800 border-b pb-1'>
+					PRINCIPAL (SHAPE)
+				</div>
 				<div className='space-y-2 text-xs'>
 					{/* Status colours */}
-					<div className='text-[10px] uppercase tracking-widest text-muted-foreground mb-1'>Status</div>
+					<div className='text-[10px] uppercase tracking-widest text-muted-foreground mb-1'>
+						Status
+					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-4 h-4 border-2 border-slate-200' style={{ backgroundColor: '#64748b', ...getMarkerShape('COMMUNITY') }} />
+						<div
+							className='w-4 h-4 border-2 border-slate-200'
+							style={{
+								backgroundColor: '#64748b',
+								...getMarkerShape('COMMUNITY'),
+							}}
+						/>
 						<span className='text-muted-foreground'>COMMUNITY</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-4 h-4 border-2 border-slate-200' style={{ backgroundColor: '#64748b', ...getMarkerShape('NAZA') }} />
+						<div
+							className='w-4 h-4 border-2 border-slate-200'
+							style={{
+								backgroundColor: '#64748b',
+								...getMarkerShape('NAZA'),
+							}}
+						/>
 						<span className='text-muted-foreground'>NAZA</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-4 h-4 border-2 border-slate-200' style={{ backgroundColor: '#64748b', ...getMarkerShape('TASTE') }} />
+						<div
+							className='w-4 h-4 border-2 border-slate-200'
+							style={{
+								backgroundColor: '#64748b',
+								...getMarkerShape('TASTE'),
+							}}
+						/>
 						<span className='text-muted-foreground'>TASTE</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-4 h-4 border-2 border-slate-200' style={{ backgroundColor: '#64748b', ...getMarkerShape('GAGDI') }} />
+						<div
+							className='w-4 h-4 border-2 border-slate-200'
+							style={{
+								backgroundColor: '#64748b',
+								...getMarkerShape('GAGDI'),
+							}}
+						/>
 						<span className='text-muted-foreground'>GAGDI</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-4 h-4 border-2 border-slate-200' style={{ backgroundColor: '#64748b', ...getMarkerShape('UNICEF') }} />
+						<div
+							className='w-4 h-4 border-2 border-slate-200'
+							style={{
+								backgroundColor: '#64748b',
+								...getMarkerShape('UNICEF'),
+							}}
+						/>
 						<span className='text-muted-foreground'>UNICEF</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-4 h-4 border-2 border-slate-200' style={{ backgroundColor: '#64748b', ...getMarkerShape('GEOTEK') }} />
+						<div
+							className='w-4 h-4 border-2 border-slate-200'
+							style={{
+								backgroundColor: '#64748b',
+								...getMarkerShape('GEOTEK'),
+							}}
+						/>
 						<span className='text-muted-foreground'>GEOTEK</span>
 					</div>
 					<div className='flex items-center gap-2'>
-						<div className='w-4 h-4 border-2 border-slate-200' style={{ backgroundColor: '#64748b', ...getMarkerShape('FALSE') }} />
-						<span className='text-muted-foreground'>Unassigned</span>
+						<div
+							className='w-4 h-4 border-2 border-slate-200'
+							style={{
+								backgroundColor: '#64748b',
+								...getMarkerShape('FALSE'),
+							}}
+						/>
+						<span className='text-muted-foreground'>
+							Unassigned
+						</span>
 					</div>
 
 					{/* Pump-type border colours */}

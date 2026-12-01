@@ -1,7 +1,7 @@
 const BLOCKED_CTRL_SHIFT_KEYS = new Set(["i", "j", "c"]);
 
 function isDevtoolsGuardEnabled(): boolean {
-  const envValue = import.meta.env.VITE_DISABLE_DEVTOOLS_GUARD;
+  const envValue = import.meta.env.DISABLE_DEVTOOLS_GUARD;
   return envValue !== "false";
 }
 

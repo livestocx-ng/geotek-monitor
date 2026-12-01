@@ -2,158 +2,42 @@ import { useEffect, useState } from 'react';
 import { Droplet, Users, Activity, AlertCircle, TrendingUp } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 
-// Utility function to convert Google Sheets URL to CSV export format
-const getGoogleSheetsCSVUrl = (spreadsheetId: string, gid: string) => {
-	return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`;
-};
-
-// Dataset processing utilities
-interface WaterSiteData {
-	state: string;
-	turbidity: number;
-	ph: number;
-	chlorine: number;
-	contamination: number;
-	healthRisk: string;
-	scarcity: boolean;
-	pumpType: string;
+interface KpiMetrics {
+	waterQualityIndex: number;
 	peopleServed: number;
+	systemUptime: number;
+	criticalSites: number;
+	warningSites: number;
+	dailyLiters: number;
 }
 
-const processDatasetMetrics = async () => {
+const DEFAULT_METRICS: KpiMetrics = {
+	waterQualityIndex: 89.0,
+	peopleServed: 142000,
+	systemUptime: 96.2,
+	criticalSites: 8,
+	warningSites: 22,
+	dailyLiters: 612000,
+};
+
+const fetchKpiMetrics = async (): Promise<KpiMetrics> => {
 	try {
-		// Try Google Sheets first, fallback to local CSV
-		let csvText = '';
-
-		try {
-			// Convert Google Sheets URL to CSV export format
-			const spreadsheetId =
-				'15LMgzFVHCQOkEQId_gCNOoXyck7klAZ63eaGpstKrNc';
-			const gid = '662475054';
-			const csvUrl = getGoogleSheetsCSVUrl(spreadsheetId, gid);
-
-			const response = await fetch(csvUrl);
-
-			if (!response.ok) {
-				throw new Error(
-					`Google Sheets fetch failed: ${response.status}`
-				);
-			}
-
-			csvText = await response.text();
-
-			if (!csvText || csvText.trim().length === 0) {
-				throw new Error('Empty CSV data from Google Sheets');
-			}
-		} catch (sheetsError) {
-			console.warn(
-				'Google Sheets failed, using local dataset:',
-				sheetsError
-			);
-
-			// Fallback to local dataset
-			const fallbackResponse = await fetch('/dataset.csv');
-			csvText = await fallbackResponse.text();
+		const response = await fetch('/api/kpi');
+		if (!response.ok) {
+			throw new Error(`KPI API failed: ${response.status}`);
 		}
-
-		if (!csvText) return {
-			waterQualityIndex: 89.0,
-			peopleServed: 142000,
-			systemUptime: 96.2,
-			criticalSites: 8,
-			warningSites: 22,
-			dailyLiters: 612000,
-		};
-
-		const lines = csvText.trim().split('\n');
-		const headers = lines[0].split(',').map(h => h.trim());
-		
-		const data = lines.slice(1).map((line) => {
-			const cols = line.split(',');
-			const row: Record<string, string> = {};
-			headers.forEach((header, i) => {
-				row[header] = cols[i]?.trim() || '';
-			});
-			return row;
-		});
-
-		const processedData: WaterSiteData[] = data.map(row => ({
-			state: row['STATES'] || '',
-			turbidity: parseFloat(row['WATER TURBIDITY']) || 0,
-			ph: parseFloat(row['pH LEVEL']) || 0,
-			chlorine: parseFloat(row['CHLORINE LEVEL']) || 0,
-			contamination: parseFloat(row['CONTAMINATION']) || 0,
-			healthRisk: row['HEALTH RISK LEVEL'] || '',
-			scarcity: row['SCARCITY'] === 'TRUE',
-			pumpType: row['PUMP TYPE'] || '',
-			peopleServed: parseFloat(row['PEOPLE SERVED']) || 0,
-		})).filter(item => item.state && !isNaN(item.turbidity));
-
-		// Calculate Water Quality Index (0-100 scale)
-		const calculateWQI = (item: WaterSiteData) => {
-			let score = 100;
-
-			// pH scoring (optimal: 6.5-8.5)
-			if (item.ph < 6.0 || item.ph > 9.0) score -= 30;
-			else if (item.ph < 6.5 || item.ph > 8.5) score -= 15;
-
-			// Turbidity scoring (optimal: <5 NTU)
-			if (item.turbidity > 10) score -= 25;
-			else if (item.turbidity > 5) score -= 10;
-
-			// Chlorine scoring (optimal: 0.2-0.5 mg/L)
-			if (item.chlorine < 0.1 || item.chlorine > 1.0) score -= 20;
-			else if (item.chlorine < 0.2 || item.chlorine > 0.5) score -= 10;
-
-			// Contamination impact
-			if (item.contamination > 0.5) score -= 25;
-			else if (item.contamination > 0.3) score -= 15;
-
-			return Math.max(0, Math.min(100, score));
-		};
-
-		const wqiScores = processedData.map(calculateWQI);
-		const avgWQI = wqiScores.length > 0 ? wqiScores.reduce((a, b) => a + b, 0) / wqiScores.length : 89.0;
-
-		// Calculate total people served from the column sum
-		const totalPeopleServed = processedData.reduce((sum, item) => sum + item.peopleServed, 0);
-
-		// System uptime calculation based on health risk levels
-		const totalSites = processedData.length;
-		const optimalSites = processedData.filter((d) => d.healthRisk === 'Low').length;
-		const uptime = totalSites > 0 ? (optimalSites / totalSites) * 100 : 96.2;
-
-		// At-risk sites calculation
-		const criticalSites = processedData.filter(
-			(d) => d.healthRisk === 'High'
-		).length;
-		const warningSites = processedData.filter(
-			(d) => d.healthRisk === 'Moderate'
-		).length;
-
-		// Water delivery estimation (liters per day)
-		const avgLitersPerPersonPerDay = 20;
-		const dailyLiters = totalPeopleServed * avgLitersPerPersonPerDay;
-
+		const metrics = await response.json();
 		return {
-			waterQualityIndex: Math.round(avgWQI * 10) / 10,
-			peopleServed: totalPeopleServed,
-			systemUptime: Math.round(uptime * 10) / 10,
-			criticalSites,
-			warningSites,
-			dailyLiters,
+			waterQualityIndex: Number(metrics.waterQualityIndex) || DEFAULT_METRICS.waterQualityIndex,
+			peopleServed: Number(metrics.peopleServed) || DEFAULT_METRICS.peopleServed,
+			systemUptime: Number(metrics.systemUptime) || DEFAULT_METRICS.systemUptime,
+			criticalSites: Number(metrics.criticalSites) || DEFAULT_METRICS.criticalSites,
+			warningSites: Number(metrics.warningSites) || DEFAULT_METRICS.warningSites,
+			dailyLiters: Number(metrics.dailyLiters) || DEFAULT_METRICS.dailyLiters,
 		};
 	} catch (error) {
-		console.error('Error processing dataset:', error);
-		// Fallback to default values
-		return {
-			waterQualityIndex: 89.0,
-			peopleServed: 142000,
-			systemUptime: 96.2,
-			criticalSites: 8,
-			warningSites: 22,
-			dailyLiters: 612000,
-		};
+		console.error('Error loading KPI metrics:', error);
+		return { ...DEFAULT_METRICS };
 	}
 };
 
@@ -239,20 +123,13 @@ const MetricCard = ({ icon, label, value, change, trend, disableAnimation }: Met
 };
 
 const KPIRibbon = () => {
-	const [metrics, setMetrics] = useState({
-		waterQualityIndex: 89.0,
-		peopleServed: 142000,
-		systemUptime: 96.2,
-		criticalSites: 8,
-		warningSites: 22,
-		dailyLiters: 612000,
-	});
+	const [metrics, setMetrics] = useState<KpiMetrics>({ ...DEFAULT_METRICS });
 	const [loading, setLoading] = useState(true);
 
 	useEffect(() => {
 		const loadMetrics = async () => {
 			setLoading(true);
-			const calculatedMetrics = await processDatasetMetrics();
+			const calculatedMetrics = await fetchKpiMetrics();
 			setMetrics({ ...calculatedMetrics, systemUptime: 87 });
 			setLoading(false);
 		};
@@ -396,7 +273,19 @@ const KPIRibbon = () => {
 		
 		if (stored) {
 			try {
-				state = JSON.parse(stored);
+				const parsed = JSON.parse(stored);
+				// Prefer fresh API value if stored value is stale/empty
+				if (
+					typeof parsed?.value === 'number' &&
+					parsed.value > 0 &&
+					Math.abs(parsed.value - metrics.dailyLiters) /
+						Math.max(metrics.dailyLiters, 1) <
+						0.5
+				) {
+					state = parsed;
+				} else {
+					localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+				}
 			} catch (e) {
 				console.log(e)
 			}
@@ -449,7 +338,19 @@ const KPIRibbon = () => {
 
 		if (stored) {
 			try {
-				state = JSON.parse(stored);
+				const parsed = JSON.parse(stored);
+				// Prefer fresh API value if stored value is stale/empty
+				if (
+					typeof parsed?.value === 'number' &&
+					parsed.value > 0 &&
+					Math.abs(parsed.value - metrics.peopleServed) /
+						Math.max(metrics.peopleServed, 1) <
+						0.5
+				) {
+					state = parsed;
+				} else {
+					localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+				}
 			} catch (e) {
 				console.log(e);
 			}

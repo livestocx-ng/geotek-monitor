@@ -110,7 +110,7 @@ const DataRequestModal = ({open, onClose}: DataRequestModalProps) => {
 			setFormData({
 				...formData,
 				surveyTypes: formData.surveyTypes.filter(
-					(t) => t !== surveyType
+					(t) => t !== surveyType,
 				),
 			});
 		}
@@ -124,7 +124,7 @@ const DataRequestModal = ({open, onClose}: DataRequestModalProps) => {
 
 			const response = await axios.post(
 				'https://infra-venille.livestocx.xyz/v1/account/support/geotek-water-monitor-contact-us',
-				formData
+				formData,
 			);
 			console.log('[RESPONSE] :: ', response);
 			if (response.status === 200 || response.status === 201) {
@@ -267,14 +267,14 @@ const DataRequestModal = ({open, onClose}: DataRequestModalProps) => {
 												<Checkbox
 													id={option}
 													checked={formData.surveyTypes.includes(
-														option
+														option,
 													)}
 													onCheckedChange={(
-														checked
+														checked,
 													) =>
 														handleSurveyTypeChange(
 															option,
-															checked as boolean
+															checked as boolean,
 														)
 													}
 												/>
@@ -529,7 +529,7 @@ const DataRequestModal = ({open, onClose}: DataRequestModalProps) => {
 												urgencyLevels.find(
 													(l) =>
 														l.value ===
-														formData.urgencyLevel
+														formData.urgencyLevel,
 												)?.label
 											}
 										</p>
