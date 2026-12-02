@@ -3,29 +3,8 @@ import { rowsToRecords } from './sites.mjs';
 // Insights are simple rules over the recorded dataset. They describe what the
 // data currently says; they do not predict or forecast anything.
 
-function topState(records) {
-	const counts = new Map();
-	records.forEach((record) => {
-		const state = record['STATES'];
-		counts.set(state, (counts.get(state) || 0) + 1);
-	});
-	let best = null;
-	counts.forEach((count, state) => {
-		if (!best || count > best.count) best = { state, count };
-	});
-	return best;
-}
-
 function plural(count, singular, pluralForm = `${singular}s`) {
 	return count === 1 ? singular : pluralForm;
-}
-
-function withTopState(sentence, subset, scopedToState) {
-	if (scopedToState) return `${sentence}.`;
-	const top = topState(subset);
-	return top && subset.length > 1
-		? `${sentence}, most in ${top.state} (${top.count}).`
-		: `${sentence}.`;
 }
 
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 };
@@ -65,11 +44,7 @@ export function computeInsights(values, { state, generatedAt = Date.now() } = {}
 			type: 'alert',
 			severity: 'high',
 			title: 'High Health Risk Sites',
-			description: withTopState(
-				`${highRisk.length} of ${total} ${plural(total, 'site')} ${plural(highRisk.length, 'is', 'are')} rated High health risk`,
-				highRisk,
-				scopedToState
-			),
+			description: `${highRisk.length} of ${total} ${plural(total, 'site')} ${plural(highRisk.length, 'is', 'are')} rated High health risk.`,
 		});
 	}
 
@@ -79,11 +54,7 @@ export function computeInsights(values, { state, generatedAt = Date.now() } = {}
 			type: 'alert',
 			severity: 'high',
 			title: 'High Turbidity Readings',
-			description: withTopState(
-				`${turbid.length} ${plural(turbid.length, 'site')} ${plural(turbid.length, 'reports', 'report')} high turbidity`,
-				turbid,
-				scopedToState
-			),
+			description: `${turbid.length} ${plural(turbid.length, 'site')} ${plural(turbid.length, 'reports', 'report')} high turbidity.`,
 		});
 	}
 
@@ -93,11 +64,7 @@ export function computeInsights(values, { state, generatedAt = Date.now() } = {}
 			type: 'alert',
 			severity: 'medium',
 			title: 'Elevated Contamination Index',
-			description: withTopState(
-				`${contaminated.length} ${plural(contaminated.length, 'site')} ${plural(contaminated.length, 'shows', 'show')} an elevated contamination index`,
-				contaminated,
-				scopedToState
-			),
+			description: `${contaminated.length} ${plural(contaminated.length, 'site')} ${plural(contaminated.length, 'shows', 'show')} an elevated contamination index.`,
 		});
 	}
 
@@ -107,11 +74,7 @@ export function computeInsights(values, { state, generatedAt = Date.now() } = {}
 			type: 'scarcity',
 			severity: 'medium',
 			title: 'Water Scarcity Flags',
-			description: withTopState(
-				`${scarce.length} ${plural(scarce.length, 'site is', 'sites are')} flagged for water scarcity`,
-				scarce,
-				scopedToState
-			),
+			description: `${scarce.length} ${plural(scarce.length, 'site is', 'sites are')} flagged for water scarcity.`,
 		});
 	}
 

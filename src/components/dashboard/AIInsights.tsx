@@ -104,7 +104,7 @@ const AIInsights = ({selectedState}: AIInsightsProps) => {
 				<div className='flex items-center gap-2 mb-2'>
 					<Brain className='w-7 h-7 text-blue-900 animate-pulse-glow' />
 					<h2 className='text-lg font-semibold text-blue-900'>
-						Site Insights
+						AI Insights
 					</h2>
 				</div>
 				<p className='text-xs text-muted-foreground'>
