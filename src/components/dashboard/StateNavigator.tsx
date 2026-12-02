@@ -194,14 +194,6 @@ const StateNavigator = ({
 							<div className='space-y-1.5'>
 								<div className='flex items-center justify-between text-xs'>
 									<span className='text-muted-foreground'>
-										Sites
-									</span>
-									<span className='font-medium'>
-										{state.sites.toLocaleString()}
-									</span>
-								</div>
-								<div className='flex items-center justify-between text-xs'>
-									<span className='text-muted-foreground'>
 										People Served
 									</span>
 									<span className='font-medium'>
