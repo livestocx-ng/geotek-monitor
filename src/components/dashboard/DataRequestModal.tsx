@@ -123,14 +123,14 @@ const DataRequestModal = ({open, onClose}: DataRequestModalProps) => {
 			setIsLoading(true);
 
 			const response = await axios.post(
-				'https://infra-venille.livestocx.xyz/v1/account/support/geotek-water-monitor-contact-us',
+				'https://infra-geotek.livestocx.xyz/v1/account/support/contact-us',
 				formData,
 			);
-			console.log('[RESPONSE] :: ', response);
+			// console.log('[RESPONSE] :: ', response);
 			if (response.status === 200 || response.status === 201) {
 				setIsLoading(false);
 				setIsSubmitted(true);
-				console.log('Form submitted successfully');
+				// console.log('Form submitted successfully');
 			} else {
 				setIsLoading(false);
 				setIsSubmitted(false);

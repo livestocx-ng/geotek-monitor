@@ -1,56 +1,87 @@
-import {Brain, AlertTriangle, TrendingUp, Wrench} from 'lucide-react';
+import {useEffect, useState} from 'react';
+import {Brain, AlertTriangle, Droplets, Users} from 'lucide-react';
 import {Card} from '@/components/ui/card';
 import {Badge} from '@/components/ui/badge';
-import {ScrollArea} from '@/components/ui/scroll-area';
 
 interface AIInsightsProps {
 	selectedState: string | null;
 }
 
-const insights = [
-	{
-		type: 'alert',
-		severity: 'high',
-		title: 'Turbidity Spike Detected',
-		description:
-			'Kaduna: 3 sites showing increasing turbidity. High contamination risk predicted within 48h.',
-		timestamp: '12 minutes ago',
-	},
-	{
-		type: 'prediction',
-		severity: 'medium',
-		title: 'Water Scarcity Forecast',
-		description:
-			'North-West region showing declining groundwater levels. Recommend immediate intervention.',
-		timestamp: '1 hour ago',
-	},
-	{
-		type: 'maintenance',
-		severity: 'low',
-		title: 'Scheduled Maintenance Queue',
-		description:
-			'5 sites due for maintenance in next 7 days. Auto-scheduling recommended.',
-		timestamp: '3 hours ago',
-	},
-	{
-		type: 'impact',
-		severity: 'low',
-		title: 'Community Impact Summary',
-		description:
-			'Lagos: 2,400 additional people gained water access this week.',
-		timestamp: '5 hours ago',
-	},
-];
+interface Insight {
+	type: string;
+	severity: 'high' | 'medium' | 'low';
+	title: string;
+	description: string;
+	generatedAt: string;
+}
+
+interface InsightsPayload {
+	insights: Insight[];
+	summary: {sites: number; states: number; peopleServed: number};
+	generatedAt: string;
+	scope: string | null;
+}
+
+const REFRESH_MS = 5 * 60 * 1000;
+
+const formatAge = (iso: string, now: number) => {
+	const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
+	if (minutes < 1) return 'Data updated just now';
+	if (minutes < 60) return `Data updated ${minutes} min ago`;
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) return `Data updated ${hours} h ago`;
+	return `Data updated ${new Date(iso).toLocaleDateString()}`;
+};
 
 const AIInsights = ({selectedState}: AIInsightsProps) => {
+	const [data, setData] = useState<InsightsPayload | null>(null);
+	const [error, setError] = useState(false);
+	const [now, setNow] = useState(() => Date.now());
+
+	useEffect(() => {
+		let cancelled = false;
+
+		const load = async () => {
+			try {
+				const query = selectedState
+					? `?state=${encodeURIComponent(selectedState)}`
+					: '';
+				const response = await fetch(`/api/insights${query}`);
+				if (!response.ok) {
+					throw new Error(`Insights API failed: ${response.status}`);
+				}
+				const payload = (await response.json()) as InsightsPayload;
+				if (!cancelled) {
+					setData(payload);
+					setError(false);
+				}
+			} catch (err) {
+				console.error('Error loading insights:', err);
+				if (!cancelled) setError(true);
+			}
+		};
+
+		load();
+		const refresh = setInterval(load, REFRESH_MS);
+		return () => {
+			cancelled = true;
+			clearInterval(refresh);
+		};
+	}, [selectedState]);
+
+	useEffect(() => {
+		const tick = setInterval(() => setNow(Date.now()), 60000);
+		return () => clearInterval(tick);
+	}, []);
+
 	const getIcon = (type: string) => {
 		switch (type) {
 			case 'alert':
 				return <AlertTriangle className='w-4 h-4' />;
-			case 'prediction':
-				return <TrendingUp className='w-4 h-4' />;
-			case 'maintenance':
-				return <Wrench className='w-4 h-4' />;
+			case 'scarcity':
+				return <Droplets className='w-4 h-4' />;
+			case 'impact':
+				return <Users className='w-4 h-4' />;
 			default:
 				return <Brain className='w-4 h-4' />;
 		}
@@ -73,19 +104,38 @@ const AIInsights = ({selectedState}: AIInsightsProps) => {
 				<div className='flex items-center gap-2 mb-2'>
 					<Brain className='w-7 h-7 text-blue-900 animate-pulse-glow' />
 					<h2 className='text-lg font-semibold text-blue-900'>
-						AI Insights
+						Site Insights
 					</h2>
 				</div>
 				<p className='text-xs text-muted-foreground'>
-					Real-time predictions and alerts powered by machine learning
+					{selectedState
+						? `Alerts derived from the latest data for ${selectedState}`
+						: 'Alerts derived from the latest site data'}
 				</p>
 			</div>
 
 			<div className='flex-1 overflow-auto h-full pb-60'>
 				<div className='p-4 space-y-3'>
-					{insights.map((insight, index) => (
+					{!data && !error && (
+						<p className='text-xs text-muted-foreground'>
+							Loading insights...
+						</p>
+					)}
+					{error && !data && (
+						<p className='text-xs text-muted-foreground'>
+							Insights are currently unavailable.
+						</p>
+					)}
+					{data && data.insights.length === 0 && (
+						<p className='text-xs text-muted-foreground'>
+							{selectedState
+								? `No site data available for ${selectedState}.`
+								: 'No insights available.'}
+						</p>
+					)}
+					{data?.insights.map((insight, index) => (
 						<Card
-							key={index}
+							key={`${insight.title}-${index}`}
 							className='p-4 bg-dashboard-elevated hover:bg-dashboard-panel transition-colors cursor-pointer border-l-2'
 							style={{
 								borderLeftColor: `hsl(var(--metric-${
@@ -121,29 +171,31 @@ const AIInsights = ({selectedState}: AIInsightsProps) => {
 										{insight.description}
 									</p>
 									<div className='text-[10px] text-muted-foreground'>
-										{insight.timestamp}
+										{formatAge(insight.generatedAt, now)}
 									</div>
 								</div>
 							</div>
 						</Card>
 					))}
 				</div>
-				<div className='p-4 border-t border-border'>
-					<Card className='p-3 bg-primary/10 border-primary/30'>
-						<div className='flex items-start gap-2'>
-							<TrendingUp className='w-4 h-4 text-primary shrink-0 mt-0.5' />
-							<div className='text-xs'>
-								<div className='font-semibold text-primary mb-1'>
-									Predictive Analytics Active
-								</div>
-								<div className='text-muted-foreground'>
-									Monitoring 266 sites across Nigeria with 94%
-									accuracy rate
+				{data && data.summary.sites > 0 && (
+					<div className='p-4 border-t border-border'>
+						<Card className='p-3 bg-primary/10 border-primary/30'>
+							<div className='flex items-start gap-2'>
+								<Droplets className='w-4 h-4 text-primary shrink-0 mt-0.5' />
+								<div className='text-xs'>
+									<div className='font-semibold text-primary mb-1'>
+										Dataset Coverage
+									</div>
+									<div className='text-muted-foreground'>
+										{data.summary.sites.toLocaleString()}{' '}
+										{data.summary.sites === 1 ? 'site' : 'sites'} 
+									</div>
 								</div>
 							</div>
-						</div>
-					</Card>
-				</div>
+						</Card>
+					</div>
+				)}
 			</div>
 		</aside>
 	);

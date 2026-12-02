@@ -1,12 +1,22 @@
 import { createSign } from 'node:crypto';
 import dns from 'node:dns';
+import * as XLSX from 'xlsx';
 
 // Prefer IPv4 — IPv6 routes to Google often time out on some networks.
 dns.setDefaultResultOrder('ipv4first');
 
 const CACHE_TTL_MS = 60_000;
 const MAX_RETRIES = 3;
+const MAX_CACHE_ENTRIES = 40;
 const sheetCache = new Map();
+const tokenCache = new Map();
+// Drive read access is only used to download Office-format spreadsheets (.xlsx
+// stored in Drive), which the Sheets API cannot read. The service account can
+// only ever see files that are shared with it or shared publicly.
+const SCOPES = [
+	'https://www.googleapis.com/auth/spreadsheets.readonly',
+	'https://www.googleapis.com/auth/drive.readonly',
+].join(' ');
 
 export function parseSheetUrl(url = '') {
 	const id = url.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] ?? '';
@@ -54,11 +64,16 @@ async function fetchWithRetry(url, options = {}, retries = MAX_RETRIES) {
 }
 
 async function getAccessToken(serviceAccount) {
+	const cached = tokenCache.get(serviceAccount.client_email);
+	if (cached && cached.expiresAt - Date.now() > 60_000) {
+		return cached.token;
+	}
+
 	const now = Math.floor(Date.now() / 1000);
 	const header = b64url({ alg: 'RS256', typ: 'JWT' });
 	const claim = b64url({
 		iss: serviceAccount.client_email,
-		scope: 'https://www.googleapis.com/auth/spreadsheets.readonly',
+		scope: SCOPES,
 		aud: serviceAccount.token_uri,
 		iat: now,
 		exp: now + 3600,
@@ -87,6 +102,10 @@ async function getAccessToken(serviceAccount) {
 			`Failed to obtain Google access token: ${JSON.stringify(tokenJson)}`
 		);
 	}
+	tokenCache.set(serviceAccount.client_email, {
+		token: tokenJson.access_token,
+		expiresAt: Date.now() + (tokenJson.expires_in || 3600) * 1000,
+	});
 	return tokenJson.access_token;
 }
 
@@ -104,26 +123,37 @@ async function fetchSheetValuesUncached({
 	const accessToken = await getAccessToken(serviceAccount);
 	const authHeaders = { Authorization: `Bearer ${accessToken}` };
 
-	const metaRes = await fetchWithRetry(
-		`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`,
-		{ headers: authHeaders }
-	);
-	const meta = await metaRes.json();
-	if (meta.error) {
-		throw new Error(meta.error.message || 'Failed to load spreadsheet metadata');
-	}
+	const hasGid = /[?#&]gid=\d+/.test(spreadsheetUrl || '');
+	let sheetTitle = '';
+	let range = 'A:ZZ'; // no sheet name = first tab, saving a metadata request
 
-	const target =
-		(meta.sheets || []).find((sheet) => sheet.properties?.sheetId === gid) ||
-		meta.sheets?.[0];
-	const sheetTitle = target?.properties?.title;
-	if (!sheetTitle) {
-		throw new Error('No sheet tab found for the configured gid');
+	// Only look up tab names when the URL points at a specific tab; this keeps
+	// us well inside the Sheets API per-minute read quota.
+	if (hasGid) {
+		const metaRes = await fetchWithRetry(
+			`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`,
+			{ headers: authHeaders }
+		);
+		const meta = await metaRes.json();
+		if (meta.error) {
+			throw new Error(
+				meta.error.message || 'Failed to load spreadsheet metadata'
+			);
+		}
+
+		const target =
+			(meta.sheets || []).find((sheet) => sheet.properties?.sheetId === gid) ||
+			meta.sheets?.[0];
+		sheetTitle = target?.properties?.title;
+		if (!sheetTitle) {
+			throw new Error('No sheet tab found for the configured gid');
+		}
+		range = `'${sheetTitle}'`;
 	}
 
 	const valuesRes = await fetchWithRetry(
 		`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-			`'${sheetTitle}'`
+			range
 		)}`,
 		{ headers: authHeaders }
 	);
@@ -135,6 +165,7 @@ async function fetchSheetValuesUncached({
 	return {
 		title: sheetTitle,
 		values: valuesJson.values || [],
+		fetchedAt: Date.now(),
 	};
 }
 
@@ -153,6 +184,10 @@ export async function fetchSheetValues({
 		spreadsheetUrl,
 	});
 	sheetCache.set(cacheKey, { at: Date.now(), data });
+	// Keep memory bounded: the cache also holds large per-site time series.
+	while (sheetCache.size > MAX_CACHE_ENTRIES) {
+		sheetCache.delete(sheetCache.keys().next().value);
+	}
 	return data;
 }
 
@@ -170,4 +205,122 @@ export function valuesToCsv(values) {
 				.join(',')
 		)
 		.join('\n');
+}
+
+const OFFICE_FILE_ERROR = /not supported for this document|Office file/i;
+// Drive ids already known to be Office files, so repeat reads skip the Sheets API.
+const officeFileIds = new Set();
+
+function parseCsv(text) {
+	const rows = [];
+	let row = [];
+	let field = '';
+	let quoted = false;
+
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i];
+		if (quoted) {
+			if (char === '"' && text[i + 1] === '"') {
+				field += '"';
+				i++;
+			} else if (char === '"') {
+				quoted = false;
+			} else {
+				field += char;
+			}
+		} else if (char === '"') {
+			quoted = true;
+		} else if (char === ',') {
+			row.push(field);
+			field = '';
+		} else if (char === '\n' || char === '\r') {
+			if (char === '\r' && text[i + 1] === '\n') i++;
+			row.push(field);
+			field = '';
+			rows.push(row);
+			row = [];
+		} else {
+			field += char;
+		}
+	}
+	if (field !== '' || row.length) {
+		row.push(field);
+		rows.push(row);
+	}
+	return rows;
+}
+
+async function driveRequest(serviceAccountKey, path) {
+	const accessToken = await getAccessToken(parseServiceAccount(serviceAccountKey));
+	return fetchWithRetry(`https://www.googleapis.com/drive/v3/files/${path}`, {
+		headers: { Authorization: `Bearer ${accessToken}` },
+	});
+}
+
+// Native Google Sheets (first tab) via Drive export. Drive has a far larger
+// read quota than the Sheets API, which matters when many feeds are read at once.
+async function fetchDriveCsvValues({ serviceAccountKey, spreadsheetUrl }) {
+	const { id } = parseSheetUrl(spreadsheetUrl);
+	const response = await driveRequest(
+		serviceAccountKey,
+		`${id}/export?mimeType=text%2Fcsv&supportsAllDrives=true`
+	);
+	if (!response.ok) {
+		throw new Error(`Drive export failed (HTTP ${response.status})`);
+	}
+	return parseCsv(await response.text());
+}
+
+async function fetchOfficeFileValues({ serviceAccountKey, spreadsheetUrl }) {
+	const { id } = parseSheetUrl(spreadsheetUrl);
+	const response = await driveRequest(
+		serviceAccountKey,
+		`${id}?alt=media&supportsAllDrives=true`
+	);
+	if (!response.ok) {
+		throw new Error(`Drive download failed (HTTP ${response.status})`);
+	}
+
+	const workbook = XLSX.read(Buffer.from(await response.arrayBuffer()), {
+		type: 'buffer',
+	});
+	const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+	// raw: true keeps dates as Excel serial numbers so time-of-day is not lost.
+	return XLSX.utils.sheet_to_json(worksheet, {
+		header: 1,
+		raw: true,
+		defval: '',
+	});
+}
+
+/**
+ * Reads any spreadsheet the service account can reach and returns its rows as
+ * an array of arrays:
+ *  - Office-format files stored in Drive: Drive download (+ SheetJS).
+ *  - Native sheets without a tab id: Drive CSV export (first tab, one request).
+ *  - Native sheets with a tab id: Sheets API (resolves the tab by gid).
+ */
+export async function fetchTableValues({ serviceAccountKey, spreadsheetUrl }) {
+	const { id } = parseSheetUrl(spreadsheetUrl);
+	const hasGid = /[?#&]gid=\d+/.test(spreadsheetUrl || '');
+	const args = { serviceAccountKey, spreadsheetUrl };
+
+	if (officeFileIds.has(id)) return fetchOfficeFileValues(args);
+
+	if (!hasGid) {
+		try {
+			return await fetchDriveCsvValues(args);
+		} catch {
+			// Not exportable as a native sheet; fall through to the other readers.
+		}
+	}
+
+	try {
+		const { values } = await fetchSheetValues(args);
+		return values;
+	} catch (error) {
+		if (!OFFICE_FILE_ERROR.test(String(error?.message))) throw error;
+		officeFileIds.add(id);
+		return fetchOfficeFileValues(args);
+	}
 }

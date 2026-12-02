@@ -39,13 +39,12 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 
 	// Hand pumps are tracked by vertical movement rate; everything else by flow rate.
 	const isHandPump = (site.pumpType || '').toLowerCase().includes('hand');
-	const movementUrl = site.movementRate || (isHandPump ? site.flowRate : undefined);
-	const showMovementButton = isHandPump && !!movementUrl;
+	const showMovementButton = isHandPump && !!site.charts?.movement;
+	const showFlowButton = !isHandPump && !!site.charts?.flow;
 
 	// Motorized boreholes with a valid water quality link get a hardness graph.
 	const isMotorized = (site.pumpType || '').toLowerCase().includes('motor');
-	const showWaterQualityButton =
-		isMotorized && /^https?:\/\//.test(site.waterQualityRate || '');
+	const showWaterQualityButton = isMotorized && !!site.charts?.quality;
 
 	const getStatusColor = (status: string) => {
 		switch (status) {
@@ -106,7 +105,7 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 
 				<div className='space-y-4 mt-4'>
 					{/* Compact Water Quality & Status Grid */}
-					<div className='grid grid-cols-4 gap-2'>
+					<div className='grid grid-cols-3 gap-2'>
 						<div className='bg-background/50 rounded-lg p-2 text-center'>
 							<div className='text-xs text-muted-foreground'>
 								pH
@@ -174,14 +173,6 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 								{site.quality.chlorine}
 							</div>
 						</div>
-						<div className='bg-background/50 rounded-lg p-2 text-center'>
-							<div className='text-xs text-muted-foreground'>
-								Uptime
-							</div>
-							<div className='text-lg font-bold text-blue-600'>
-								{site.uptime}%
-							</div>
-						</div>
 					</div>
 
 					{/* Key Information Grid */}
@@ -245,19 +236,6 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 									{site.scarcity ? 'Yes' : 'No'}
 								</Badge>
 							</div>
-							<div className='flex justify-between items-center'>
-								<span className='text-xs text-muted-foreground'>
-									Last Maintenance:
-								</span>
-								<span className='text-sm font-medium'>
-									{new Date(
-										site.lastMaintenance
-									).toLocaleDateString('en-US', {
-										month: 'short',
-										day: 'numeric',
-									})}
-								</span>
-							</div>
 						</div>
 					</div>
 
@@ -294,18 +272,16 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 					</div>
 
 					{/* AI Recommendations */}
-					{site.status !== 'optimal' && (
+					{site.status !== 'optimal' && site.recommendation && (
 						<div className='bg-metric-warning/10 border border-metric-warning/30 rounded-lg p-4'>
 							<div className='flex items-start gap-3'>
 								<AlertCircle className='w-5 h-5 text-metric-warning flex-shrink-0 mt-0.5' />
 								<div>
 									<h4 className='text-sm font-semibold mb-1'>
-										AI Recommendation
+										Recommendation
 									</h4>
 									<p className='text-sm text-muted-foreground'>
-										{site.status === 'critical'
-											? 'Immediate maintenance required. Water quality parameters outside safe ranges. Schedule inspection within 24 hours.'
-											: 'Monitor water quality closely. Consider preventive maintenance within the next week to avoid further degradation.'}
+										{site.recommendation}
 									</p>
 								</div>
 							</div>
@@ -324,7 +300,7 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 							</Button>
 						</div>
 					) : (
-						!isHandPump && site.flowRate && (
+						showFlowButton && (
 							<div className='pt-2'>
 								<Button
 									onClick={() => setShowFlowChart(true)}
@@ -356,7 +332,7 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 			<FlowRateChart
 				open={showFlowChart}
 				onClose={() => setShowFlowChart(false)}
-				flowRateUrl={site.flowRate || ''}
+				siteId={site.id}
 				siteName={site.name}
 			/>
 
@@ -364,7 +340,7 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 			<MovementRateChart
 				open={showMovementChart}
 				onClose={() => setShowMovementChart(false)}
-				movementUrl={movementUrl || ''}
+				siteId={site.id}
 				siteName={site.name}
 			/>
 
@@ -372,7 +348,7 @@ const SiteDetailModal = ({site, open, onClose}: SiteDetailModalProps) => {
 			<WaterQualityChart
 				open={showWaterQualityChart}
 				onClose={() => setShowWaterQualityChart(false)}
-				waterQualityUrl={site.waterQualityRate || ''}
+				siteId={site.id}
 				siteName={site.name}
 			/>
 		</Dialog>

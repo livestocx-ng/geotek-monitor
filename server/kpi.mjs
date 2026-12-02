@@ -1,11 +1,21 @@
-const DEFAULT_METRICS = {
-	waterQualityIndex: 89.0,
-	peopleServed: 142000,
-	systemUptime: 96.2,
-	criticalSites: 8,
-	warningSites: 22,
-	dailyLiters: 612000,
-};
+/**
+ * Turns one dataset row (header -> trimmed string) into the numeric readings
+ * used for scoring. This is the single place where readings are parsed, so the
+ * headline index and every per-state index are always computed the same way.
+ */
+export function readingFromRecord(row) {
+	return {
+		state: row['STATES'] || '',
+		turbidity: parseFloat(row['WATER TURBIDITY']) || 0,
+		ph: parseFloat(row['pH LEVEL']) || 0,
+		chlorine: parseFloat(row['CHLORINE LEVEL']) || 0,
+		contamination: parseFloat(row['CONTAMINATION']) || 0,
+		healthRisk: row['HEALTH RISK LEVEL'] || '',
+		scarcity: row['SCARCITY'] === 'TRUE',
+		pumpType: row['PUMP TYPE'] || '',
+		peopleServed: parseFloat(row['PEOPLE SERVED']) || 0,
+	};
+}
 
 function rowsToSiteData(values) {
 	if (!values?.length) return [];
@@ -20,22 +30,13 @@ function rowsToSiteData(values) {
 				row[header] = String(cols[i] ?? '').trim();
 			});
 
-			return {
-				state: row['STATES'] || '',
-				turbidity: parseFloat(row['WATER TURBIDITY']) || 0,
-				ph: parseFloat(row['pH LEVEL']) || 0,
-				chlorine: parseFloat(row['CHLORINE LEVEL']) || 0,
-				contamination: parseFloat(row['CONTAMINATION']) || 0,
-				healthRisk: row['HEALTH RISK LEVEL'] || '',
-				scarcity: row['SCARCITY'] === 'TRUE',
-				pumpType: row['PUMP TYPE'] || '',
-				peopleServed: parseFloat(row['PEOPLE SERVED']) || 0,
-			};
+			return readingFromRecord(row);
 		})
 		.filter((item) => item.state && !Number.isNaN(item.turbidity));
 }
 
-function calculateWQI(item) {
+/** Water Quality Index (0-100) for one site: penalty-based rule scoring. */
+export function calculateWQI(item) {
 	let score = 100;
 
 	// pH scoring (optimal: 6.5-8.5)
@@ -59,8 +60,9 @@ function calculateWQI(item) {
 
 export function computeKpiMetrics(values) {
 	const processedData = rowsToSiteData(values);
+	// No data means no metrics; callers must report an error rather than invent numbers.
 	if (!processedData.length) {
-		return { ...DEFAULT_METRICS };
+		return null;
 	}
 
 	const wqiScores = processedData.map(calculateWQI);
@@ -72,11 +74,6 @@ export function computeKpiMetrics(values) {
 		0
 	);
 
-	const totalSites = processedData.length;
-	const optimalSites = processedData.filter((d) => d.healthRisk === 'Low')
-		.length;
-	const uptime = (optimalSites / totalSites) * 100;
-
 	const criticalSites = processedData.filter(
 		(d) => d.healthRisk === 'High'
 	).length;
@@ -84,17 +81,10 @@ export function computeKpiMetrics(values) {
 		(d) => d.healthRisk === 'Moderate'
 	).length;
 
-	const avgLitersPerPersonPerDay = 20;
-	const dailyLiters = totalPeopleServed * avgLitersPerPersonPerDay;
-
 	return {
 		waterQualityIndex: Math.round(avgWQI * 10) / 10,
 		peopleServed: totalPeopleServed,
-		systemUptime: Math.round(uptime * 10) / 10,
 		criticalSites,
 		warningSites,
-		dailyLiters,
 	};
 }
-
-export { DEFAULT_METRICS };

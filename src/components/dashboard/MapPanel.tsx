@@ -23,10 +23,6 @@ interface StateFeature {
 	type: string;
 	properties: {
 		name: string;
-		uptime: number;
-		peopleServed: number;
-		riskLevel: string;
-		alerts: number;
 	};
 	geometry: {
 		type: string;
@@ -67,6 +63,24 @@ const fetchMapSites = async (): Promise<WaterSite[]> => {
 	const payload = await response.json();
 	const sites = Array.isArray(payload?.sites) ? payload.sites : [];
 	return sites as WaterSite[];
+};
+
+// Per-state Water Quality Index, calculated server-side with the same method
+// as the headline index. Returns a map of state name -> index (0-100).
+const fetchStateQuality = async (): Promise<Record<string, number>> => {
+	const response = await fetch('/api/states');
+	if (!response.ok) {
+		throw new Error(`Failed to fetch states: ${response.status}`);
+	}
+
+	const payload = await response.json();
+	const quality: Record<string, number> = {};
+	for (const state of Array.isArray(payload?.states) ? payload.states : []) {
+		if (typeof state?.name === 'string' && Number.isFinite(state?.quality)) {
+			quality[state.name] = state.quality;
+		}
+	}
+	return quality;
 };
 
 // Identify GEOTEK sites that are actively monitored
@@ -114,6 +128,7 @@ const MapPanel = ({
 	const [selectedSite, setSelectedSite] = useState<WaterSite | null>(null);
 	const [hoveredState, setHoveredState] = useState<string | null>(null);
 	const [waterSites, setWaterSites] = useState<WaterSite[]>([]);
+	const [stateQuality, setStateQuality] = useState<Record<string, number>>({});
 	const [loading, setLoading] = useState(true);
 	const [showOnlyMonitored, setShowOnlyMonitored] = useState(false);
 	const mapRef = useRef<google.maps.Map | null>(null);
@@ -220,7 +235,6 @@ const MapPanel = ({
 		}
 	}, [selectedState, getStateCenter]);
 
-	// Load map sites via authenticated /api/sites proxy (service account)
 	useEffect(() => {
 		const loadSites = async () => {
 			try {
@@ -240,6 +254,26 @@ const MapPanel = ({
 		};
 
 		loadSites();
+	}, []);
+
+	// State quality is optional: the map renders without it ("—" is shown).
+	useEffect(() => {
+		let cancelled = false;
+		const loadStateQuality = async () => {
+			try {
+				const next = await fetchStateQuality();
+				if (!cancelled) setStateQuality(next);
+			} catch (error) {
+				console.error('Error loading state quality:', error);
+			}
+		};
+
+		loadStateQuality();
+		const interval = setInterval(loadStateQuality, 5 * 60 * 1000);
+		return () => {
+			cancelled = true;
+			clearInterval(interval);
+		};
 	}, []);
 
 	// Filter sites based on active layer
@@ -461,46 +495,6 @@ const MapPanel = ({
 						(s) => s.state === selectedState,
 					);
 
-					// Calculate dynamic quality score based on water parameters
-					const calculateQualityScore = () => {
-						if (stateSites.length === 0) return 0;
-
-						let totalScore = 0;
-						stateSites.forEach((site) => {
-							let siteScore = 0;
-
-							// pH Score (0-30 points) - optimal range 6.5-8.5
-							const ph = site.quality.ph;
-							if (ph >= 6.5 && ph <= 8.5) siteScore += 30;
-							else if (ph >= 6.0 && ph <= 9.0) siteScore += 20;
-							else siteScore += 10;
-
-							// Turbidity Score (0-25 points) - lower is better
-							const turbidity = site.quality.turbidity;
-							if (turbidity <= 5) siteScore += 25;
-							else if (turbidity <= 10) siteScore += 15;
-							else siteScore += 5;
-
-							// Chlorine Score (0-25 points) - optimal range 0.2-0.5
-							const chlorine = site.quality.chlorine;
-							if (chlorine >= 0.2 && chlorine <= 0.5)
-								siteScore += 25;
-							else if (chlorine >= 0.1 && chlorine <= 1.0)
-								siteScore += 15;
-							else siteScore += 5;
-
-							// Contamination Score (0-20 points) - lower is better
-							const contamination = site.contamination || 0;
-							if (contamination <= 0.2) siteScore += 20;
-							else if (contamination <= 0.5) siteScore += 15;
-							else siteScore += 5;
-
-							totalScore += siteScore;
-						});
-
-						return Math.round(totalScore / stateSites.length);
-					};
-
 					// Count sites by principal
 					const principalCounts = [
 						{
@@ -561,18 +555,9 @@ const MapPanel = ({
 						});
 					}
 
-					const qualityScore = calculateQualityScore();
-					const averageUptime =
-						stateSites.length > 0
-							? Math.round(
-									(stateSites.reduce(
-										(sum, site) => sum + site.uptime,
-										0,
-									) /
-										stateSites.length) *
-										10,
-								) / 10
-							: 0;
+					// Same Water Quality Index as the headline, computed server-side
+					// (/api/states). null means it isn't available, never a guess.
+					const qualityScore = stateQuality[selectedState] ?? null;
 					const totalPeopleServed = stateSites.reduce(
 						(sum, site) => sum + site.peopleServed,
 						0,
@@ -624,14 +609,18 @@ const MapPanel = ({
 										</div>
 										<div
 											className={`text-sm font-bold ${
-												qualityScore >= 80
-													? 'text-metric-success'
-													: qualityScore >= 60
-														? 'text-metric-warning'
-														: 'text-metric-danger'
+												qualityScore === null
+													? 'text-muted-foreground'
+													: qualityScore >= 80
+														? 'text-metric-success'
+														: qualityScore >= 60
+															? 'text-metric-warning'
+															: 'text-metric-danger'
 											}`}
 										>
-											{qualityScore}/100
+											{qualityScore === null
+												? '—'
+												: `${qualityScore}/100`}
 										</div>
 									</div>
 
@@ -644,16 +633,6 @@ const MapPanel = ({
 											{stateSites.length}
 										</div>
 									</div>
-
-									{/* Uptime */}
-									{/* <div className='bg-background/50 rounded px-2 py-1 text-center min-w-[50px]'>
-										<div className='text-[10px] text-muted-foreground'>
-											Uptime
-										</div>
-										<div className='text-sm font-bold text-blue-600'>
-											{averageUptime}%
-										</div>
-									</div> */}
 
 									{/* People Served */}
 									<div className='bg-background/50 rounded px-2 py-1 text-center min-w-[60px]'>

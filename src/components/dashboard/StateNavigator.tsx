@@ -1,56 +1,53 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {Search, AlertTriangle, CheckCircle2, AlertCircle} from 'lucide-react';
 import {Input} from '@/components/ui/input';
 import {ScrollArea} from '@/components/ui/scroll-area';
 import {Badge} from '@/components/ui/badge';
 import {cn} from '@/lib/utils';
 
+type RiskLevel = 'low' | 'medium' | 'high';
+
 interface StateData {
 	name: string;
-	uptime: number;
+	sites: number;
 	peopleServed: number;
-	riskLevel: 'low' | 'medium' | 'high';
+	riskLevel: RiskLevel;
 }
 
-const mockStates: StateData[] = [
-	{name: 'Abia', uptime: 89, peopleServed: 12500, riskLevel: 'medium'},
-	{name: 'Adamawa', uptime: 76, peopleServed: 11200, riskLevel: 'high'},
-	{name: 'Akwa Ibom', uptime: 93, peopleServed: 18700, riskLevel: 'low'},
-	{name: 'Anambra', uptime: 95, peopleServed: 19800, riskLevel: 'low'},
-	{name: 'Bauchi', uptime: 81, peopleServed: 14300, riskLevel: 'medium'},
-	{name: 'Bayelsa', uptime: 87, peopleServed: 8900, riskLevel: 'medium'},
-	{name: 'Benue', uptime: 84, peopleServed: 16400, riskLevel: 'medium'},
-	{name: 'Borno', uptime: 72, peopleServed: 9800, riskLevel: 'high'},
-	{name: 'Cross River', uptime: 90, peopleServed: 13600, riskLevel: 'low'},
-	{name: 'Delta', uptime: 92, peopleServed: 17200, riskLevel: 'low'},
-	{name: 'Ebonyi', uptime: 86, peopleServed: 10800, riskLevel: 'medium'},
-	{name: 'Edo', uptime: 91, peopleServed: 15900, riskLevel: 'low'},
-	{name: 'Ekiti', uptime: 88, peopleServed: 11700, riskLevel: 'medium'},
-	{name: 'Enugu', uptime: 94, peopleServed: 14300, riskLevel: 'low'},
-	{name: 'Abuja FCT', uptime: 99, peopleServed: 28000, riskLevel: 'low'},
-	{name: 'Gombe', uptime: 79, peopleServed: 12100, riskLevel: 'high'},
-	{name: 'Imo', uptime: 90, peopleServed: 16800, riskLevel: 'low'},
-	{name: 'Jigawa', uptime: 77, peopleServed: 13400, riskLevel: 'high'},
-	{name: 'Kaduna', uptime: 92, peopleServed: 15200, riskLevel: 'medium'},
-	{name: 'Kano', uptime: 85, peopleServed: 18500, riskLevel: 'high'},
-	{name: 'Katsina', uptime: 80, peopleServed: 14700, riskLevel: 'medium'},
-	{name: 'Kebbi', uptime: 75, peopleServed: 11900, riskLevel: 'high'},
-	{name: 'Kogi', uptime: 87, peopleServed: 13800, riskLevel: 'medium'},
-	{name: 'Kwara', uptime: 89, peopleServed: 12900, riskLevel: 'medium'},
-	{name: 'Lagos', uptime: 98, peopleServed: 25000, riskLevel: 'low'},
-	{name: 'Nasarawa', uptime: 83, peopleServed: 11600, riskLevel: 'medium'},
-	{name: 'Niger', uptime: 82, peopleServed: 15300, riskLevel: 'medium'},
-	{name: 'Ogun', uptime: 93, peopleServed: 17500, riskLevel: 'low'},
-	{name: 'Ondo', uptime: 91, peopleServed: 14800, riskLevel: 'low'},
-	{name: 'Osun', uptime: 89, peopleServed: 13200, riskLevel: 'medium'},
-	{name: 'Oyo', uptime: 88, peopleServed: 16800, riskLevel: 'medium'},
-	{name: 'Plateau', uptime: 91, peopleServed: 13700, riskLevel: 'medium'},
-	{name: 'Rivers', uptime: 96, peopleServed: 21000, riskLevel: 'low'},
-	{name: 'Sokoto', uptime: 78, peopleServed: 12400, riskLevel: 'high'},
-	{name: 'Taraba', uptime: 74, peopleServed: 10500, riskLevel: 'high'},
-	{name: 'Yobe', uptime: 73, peopleServed: 9200, riskLevel: 'high'},
-	{name: 'Zamfara', uptime: 76, peopleServed: 10900, riskLevel: 'high'},
-];
+// Uptime only exists for states with monitored sites (from telemetry).
+type StateUptime = Record<string, {uptime: number; sitesReporting: number}>;
+
+const REFRESH_MS = 5 * 60 * 1000;
+const RISK_LEVELS: RiskLevel[] = ['low', 'medium', 'high'];
+
+// Every figure here is computed server-side from the dataset (/api/states).
+const fetchStates = async (): Promise<StateData[]> => {
+	const response = await fetch('/api/states');
+	if (!response.ok) throw new Error(`States API failed: ${response.status}`);
+
+	const payload = await response.json();
+	if (!Array.isArray(payload?.states)) {
+		throw new Error('States API returned an invalid payload');
+	}
+	return payload.states.filter(
+		(state: StateData) =>
+			typeof state?.name === 'string' &&
+			Number.isFinite(state.sites) &&
+			Number.isFinite(state.peopleServed) &&
+			RISK_LEVELS.includes(state.riskLevel)
+	);
+};
+
+// Telemetry is slower and optional: the list renders without it.
+const fetchStateUptime = async (): Promise<StateUptime> => {
+	const response = await fetch('/api/telemetry');
+	if (!response.ok) throw new Error(`Telemetry API failed: ${response.status}`);
+
+	const payload = await response.json();
+	return payload?.byState && typeof payload.byState === 'object'
+		? payload.byState
+		: {};
+};
 
 interface StateNavigatorProps {
 	selectedState: string | null;
@@ -64,8 +61,43 @@ const StateNavigator = ({
 	showStateNav = false,
 }: StateNavigatorProps) => {
 	const [searchTerm, setSearchTerm] = useState('');
+	const [states, setStates] = useState<StateData[]>([]);
+	const [stateUptime, setStateUptime] = useState<StateUptime>({});
+	const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
+		'loading'
+	);
 
-	const filteredStates = mockStates.filter((state) =>
+	useEffect(() => {
+		let cancelled = false;
+
+		const load = async () => {
+			try {
+				const next = await fetchStates();
+				if (cancelled) return;
+				setStates(next);
+				setStatus('ready');
+			} catch (err) {
+				console.error('Error loading states:', err);
+				if (!cancelled) setStatus((prev) => (prev === 'ready' ? prev : 'error'));
+			}
+
+			try {
+				const uptime = await fetchStateUptime();
+				if (!cancelled) setStateUptime(uptime);
+			} catch (err) {
+				console.error('Error loading state uptime:', err);
+			}
+		};
+
+		load();
+		const interval = setInterval(load, REFRESH_MS);
+		return () => {
+			cancelled = true;
+			clearInterval(interval);
+		};
+	}, []);
+
+	const filteredStates = states.filter((state) =>
 		state.name.toLowerCase().includes(searchTerm.toLowerCase())
 	);
 
@@ -126,6 +158,13 @@ const StateNavigator = ({
 			{/* Scrollbar added here oh */}
 			<div className='flex-1 h-full overflow-auto pb-40'>
 				<div className='p-2 space-y- pb-24'>
+					{status !== 'ready' && (
+						<div className='p-3 text-sm text-muted-foreground'>
+							{status === 'error'
+								? 'State data is currently unavailable.'
+								: 'Loading states...'}
+						</div>
+					)}
 					{filteredStates.map((state) => (
 						<button
 							key={state.name}
@@ -155,31 +194,31 @@ const StateNavigator = ({
 							<div className='space-y-1.5'>
 								<div className='flex items-center justify-between text-xs'>
 									<span className='text-muted-foreground'>
-										Uptime
+										Sites
 									</span>
 									<span className='font-medium'>
-										{state.uptime}%
+										{state.sites.toLocaleString()}
 									</span>
 								</div>
-								{/* <div className='flex items-center justify-between text-xs'>
+								<div className='flex items-center justify-between text-xs'>
 									<span className='text-muted-foreground'>
 										People Served
 									</span>
 									<span className='font-medium'>
 										{state.peopleServed.toLocaleString()}
 									</span>
-								</div> */}
-							</div>
-
-							{/* <Badge
-								variant='outline'
-								className={cn(
-									'mt-2 text-[10px]',
-									getRiskColor(state.riskLevel)
+								</div>
+								{stateUptime[state.name] && (
+									<div className='flex items-center justify-between text-xs'>
+										<span className='text-muted-foreground'>
+											Uptime
+										</span>
+										<span className='font-medium'>
+											{stateUptime[state.name].uptime}%
+										</span>
+									</div>
 								)}
-							>
-								{state.riskLevel.toUpperCase()} RISK
-							</Badge> */}
+							</div>
 						</button>
 					))}
 				</div>

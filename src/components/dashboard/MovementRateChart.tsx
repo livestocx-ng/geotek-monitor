@@ -6,6 +6,7 @@ import {
 	DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { fetchSeries } from '@/lib/series';
 import {
 	LineChart,
 	Line,
@@ -20,7 +21,7 @@ import { Waves, ChevronLeft, ChevronRight } from 'lucide-react';
 interface MovementRateChartProps {
 	open: boolean;
 	onClose: () => void;
-	movementUrl: string;
+	siteId: string;
 	siteName: string;
 }
 
@@ -35,58 +36,10 @@ interface DayGroup {
 	data: MovementData[];
 }
 
-// Build a CSV export URL from any Google Sheets share/edit URL.
-const toCsvExportUrl = (url: string) => {
-	const id = url.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] ?? '';
-	const gid = url.match(/[?#&]gid=(\d+)/)?.[1];
-	const base = `https://docs.google.com/spreadsheets/d/${id}/export?format=csv`;
-	return gid ? `${base}&gid=${gid}` : base;
-};
-
-// Parse a timestamp string such as "2026-06-17 6:30" or "1/5/2025 2:30 PM"
-// into epoch milliseconds, preserving the time-of-day.
-const parseTimestamp = (raw: string): number | null => {
-	const s = raw.trim();
-	if (!s) return null;
-
-	const dtMatch = s.match(
-		/^(.*?)[ T](\d{1,2}:\d{2}(?::\d{2})?)\s*([AaPp][Mm])?$/
-	);
-	const datePart = dtMatch ? dtMatch[1].trim() : s;
-	const timePart = dtMatch ? dtMatch[2] : null;
-	const meridiem = dtMatch ? dtMatch[3] : null;
-
-	let base: Date | null = null;
-
-	if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(datePart)) {
-		const [y, mo, d] = datePart.split('-').map(Number);
-		base = new Date(y, mo - 1, d);
-	} else if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(datePart)) {
-		const [mo, d, y] = datePart.split('/').map(Number);
-		base = new Date(y < 100 ? 2000 + y : y, mo - 1, d);
-	} else {
-		const native = new Date(s);
-		return isNaN(native.getTime()) ? null : native.getTime();
-	}
-
-	if (base && timePart) {
-		const [hh, mm, ss] = timePart.split(':').map(Number);
-		let hours = hh;
-		if (meridiem) {
-			const isPm = /p/i.test(meridiem);
-			if (isPm && hours < 12) hours += 12;
-			if (!isPm && hours === 12) hours = 0;
-		}
-		base.setHours(hours, mm || 0, ss || 0, 0);
-	}
-
-	return base ? base.getTime() : null;
-};
-
 const MovementRateChart = ({
 	open,
 	onClose,
-	movementUrl,
+	siteId,
 	siteName,
 }: MovementRateChartProps) => {
 	const [data, setData] = useState<MovementData[]>([]);
@@ -95,68 +48,20 @@ const MovementRateChart = ({
 	const [currentDayIndex, setCurrentDayIndex] = useState(0);
 
 	const fetchMovementData = useCallback(async () => {
-		if (!movementUrl) return;
+		if (!siteId) return;
 		setLoading(true);
 		setError(null);
+		setData([]);
 
 		try {
-			const response = await fetch(toCsvExportUrl(movementUrl));
+			const points = await fetchSeries(siteId, 'movement');
 
-			if (!response.ok) {
-				throw new Error(
-					`Failed to fetch spreadsheet data (HTTP ${response.status}). Ensure the sheet is publicly shared ("Anyone with the link → Viewer").`
-				);
-			}
-
-			const csvText = await response.text();
-			const lines = csvText.trim().split('\n');
-
-			if (lines.length < 2) {
-				setError('No data rows found in the spreadsheet.');
-				return;
-			}
-
-			const headers = lines[0].split(',').map((h) => h.trim());
-			const tsIdx = headers.findIndex((h) =>
-				/date|time|timestamp/i.test(h)
-			);
-			const valIdx = headers.findIndex((h) =>
-				/movement|rate|value/i.test(h)
-			);
-
-			if (tsIdx === -1 || valIdx === -1) {
-				throw new Error(
-					`Could not find timestamp/movement columns. Found: ${headers.join(', ')}`
-				);
-			}
-
-			const parsed: MovementData[] = lines
-				.slice(1)
-				.map((line) => {
-					const cols = line.split(',');
-					const timestamp = parseTimestamp(cols[tsIdx] ?? '');
-					const movementRate = parseFloat(String(cols[valIdx] ?? ''));
-
-					if (
-						timestamp === null ||
-						isNaN(movementRate) ||
-						movementRate < 0
-					) {
-						return null;
-					}
-
-					return {
-						timestamp,
-						movementRate: Math.round(movementRate * 100) / 100,
-					};
-				})
-				.filter((d): d is MovementData => d !== null)
-				.sort((a, b) => a.timestamp - b.timestamp);
-
-			if (parsed.length === 0) {
-				setError('No valid movement rate data found in the spreadsheet.');
+			if (points.length === 0) {
+				setError('No valid movement rate data found.');
 			} else {
-				setData(parsed);
+				setData(
+					points.map((p) => ({ timestamp: p.timestamp, movementRate: p.value }))
+				);
 			}
 		} catch (err) {
 			console.error('Error fetching movement rate data:', err);
@@ -164,13 +69,13 @@ const MovementRateChart = ({
 		} finally {
 			setLoading(false);
 		}
-	}, [movementUrl]);
+	}, [siteId]);
 
 	useEffect(() => {
-		if (open && movementUrl) {
+		if (open && siteId) {
 			fetchMovementData();
 		}
-	}, [open, movementUrl, fetchMovementData]);
+	}, [open, siteId, fetchMovementData]);
 
 	// Group readings by calendar day
 	const days = useMemo(() => {

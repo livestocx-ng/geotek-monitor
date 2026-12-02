@@ -6,6 +6,7 @@ import {
 	DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { fetchSeries } from '@/lib/series';
 import {
 	LineChart,
 	Line,
@@ -20,7 +21,7 @@ import { Droplets, ChevronLeft, ChevronRight } from 'lucide-react';
 interface WaterQualityChartProps {
 	open: boolean;
 	onClose: () => void;
-	waterQualityUrl: string;
+	siteId: string;
 	siteName: string;
 }
 
@@ -35,54 +36,6 @@ interface DayGroup {
 	data: WaterQualityData[];
 }
 
-// Build a CSV export URL from any Google Sheets share/edit URL.
-const toCsvExportUrl = (url: string) => {
-	const id = url.match(/\/d\/([a-zA-Z0-9-_]+)/)?.[1] ?? '';
-	const gid = url.match(/[?#&]gid=(\d+)/)?.[1];
-	const base = `https://docs.google.com/spreadsheets/d/${id}/export?format=csv`;
-	return gid ? `${base}&gid=${gid}` : base;
-};
-
-// Parse a timestamp string such as "2026-02-01 6:30" or "1/5/2025 2:30 PM"
-// into epoch milliseconds, preserving the time-of-day.
-const parseTimestamp = (raw: string): number | null => {
-	const s = raw.trim();
-	if (!s) return null;
-
-	const dtMatch = s.match(
-		/^(.*?)[ T](\d{1,2}:\d{2}(?::\d{2})?)\s*([AaPp][Mm])?$/
-	);
-	const datePart = dtMatch ? dtMatch[1].trim() : s;
-	const timePart = dtMatch ? dtMatch[2] : null;
-	const meridiem = dtMatch ? dtMatch[3] : null;
-
-	let base: Date | null = null;
-
-	if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(datePart)) {
-		const [y, mo, d] = datePart.split('-').map(Number);
-		base = new Date(y, mo - 1, d);
-	} else if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(datePart)) {
-		const [mo, d, y] = datePart.split('/').map(Number);
-		base = new Date(y < 100 ? 2000 + y : y, mo - 1, d);
-	} else {
-		const native = new Date(s);
-		return isNaN(native.getTime()) ? null : native.getTime();
-	}
-
-	if (base && timePart) {
-		const [hh, mm, ss] = timePart.split(':').map(Number);
-		let hours = hh;
-		if (meridiem) {
-			const isPm = /p/i.test(meridiem);
-			if (isPm && hours < 12) hours += 12;
-			if (!isPm && hours === 12) hours = 0;
-		}
-		base.setHours(hours, mm || 0, ss || 0, 0);
-	}
-
-	return base ? base.getTime() : null;
-};
-
 const formatTimestamp = (ts: number) => {
 	const date = new Date(ts);
 	return date.toLocaleString('en-US', {
@@ -96,7 +49,7 @@ const formatTimestamp = (ts: number) => {
 const WaterQualityChart = ({
 	open,
 	onClose,
-	waterQualityUrl,
+	siteId,
 	siteName,
 }: WaterQualityChartProps) => {
 	const [data, setData] = useState<WaterQualityData[]>([]);
@@ -105,64 +58,18 @@ const WaterQualityChart = ({
 	const [currentDayIndex, setCurrentDayIndex] = useState(0);
 
 	const fetchWaterQualityData = useCallback(async () => {
-		if (!waterQualityUrl) return;
+		if (!siteId) return;
 		setLoading(true);
 		setError(null);
+		setData([]);
 
 		try {
-			const response = await fetch(toCsvExportUrl(waterQualityUrl));
+			const points = await fetchSeries(siteId, 'quality');
 
-			if (!response.ok) {
-				throw new Error(
-					`Failed to fetch spreadsheet data (HTTP ${response.status}). Ensure the sheet is publicly shared ("Anyone with the link → Viewer").`
-				);
-			}
-
-			const csvText = await response.text();
-			const lines = csvText.trim().split('\n');
-
-			if (lines.length < 2) {
-				setError('No data rows found in the spreadsheet.');
-				return;
-			}
-
-			const headers = lines[0].split(',').map((h) => h.trim());
-			const tsIdx = headers.findIndex((h) =>
-				/date|time|timestamp|datetime/i.test(h)
-			);
-			const tdsIdx = headers.findIndex((h) =>
-				/water_quality|tds|ppm/i.test(h)
-			);
-
-			if (tsIdx === -1 || tdsIdx === -1) {
-				throw new Error(
-					`Could not find datetime/TDS columns. Found: ${headers.join(', ')}`
-				);
-			}
-
-			const parsed: WaterQualityData[] = lines
-				.slice(1)
-				.map((line) => {
-					const cols = line.split(',');
-					const timestamp = parseTimestamp(cols[tsIdx] ?? '');
-					const tds = parseFloat(String(cols[tdsIdx] ?? ''));
-
-					if (timestamp === null || isNaN(tds) || tds < 0) {
-						return null;
-					}
-
-					return {
-						timestamp,
-						tds: Math.round(tds * 100) / 100,
-					};
-				})
-				.filter((d): d is WaterQualityData => d !== null)
-				.sort((a, b) => a.timestamp - b.timestamp);
-
-			if (parsed.length === 0) {
-				setError('No valid water quality data found in the spreadsheet.');
+			if (points.length === 0) {
+				setError('No valid water quality data found.');
 			} else {
-				setData(parsed);
+				setData(points.map((p) => ({ timestamp: p.timestamp, tds: p.value })));
 			}
 		} catch (err) {
 			console.error('Error fetching water quality data:', err);
@@ -170,13 +77,13 @@ const WaterQualityChart = ({
 		} finally {
 			setLoading(false);
 		}
-	}, [waterQualityUrl]);
+	}, [siteId]);
 
 	useEffect(() => {
-		if (open && waterQualityUrl) {
+		if (open && siteId) {
 			fetchWaterQualityData();
 		}
-	}, [open, waterQualityUrl, fetchWaterQualityData]);
+	}, [open, siteId, fetchWaterQualityData]);
 
 	// Group readings by calendar day
 	const days = useMemo(() => {
