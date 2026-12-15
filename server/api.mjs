@@ -57,13 +57,13 @@ export async function handleApi(name, req, res, env) {
 			}
 			case 'sites':
 				// DEFAULT
-				// sendJson(res, 200, { sites: computeWaterSites(values), updatedAt });
+				sendJson(res, 200, { sites: computeWaterSites(values), updatedAt });
 
 				// MONITORED ONLY
-				sendJson(res, 200, {
-					sites: computeWaterSites(values).filter((site) => site.isMonitored),
-					updatedAt,
-				});
+				// sendJson(res, 200, {
+				// 	sites: computeWaterSites(values).filter((site) => site.isMonitored),
+				// 	updatedAt,
+				// });
 				return;
 			case 'states':
 				sendJson(res, 200, { states: computeStateSummaries(values), updatedAt });
